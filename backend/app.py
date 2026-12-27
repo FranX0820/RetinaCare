@@ -6,7 +6,7 @@ from PIL import Image
 from pathlib import Path
 
 app = Flask(__name__)
-CORS(app, origins=["https://retina-care-mocha.vercel.app"])
+CORS(app, origins=["https://retina-care-mocha.vercel.app", "http://localhost:5173"])
 app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024
 
 # Load trained RetinaCare model
@@ -54,7 +54,7 @@ def predict():
         image_array = np.expand_dims(image_array, axis=0)
 
         # Predict
-        predictions = model.predict(image_array, verbose=0)[0]
+        predictions = model(image_array, training=False).numpy()[0]
 
         predicted_index = int(np.argmax(predictions))
 
