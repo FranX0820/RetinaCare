@@ -6,8 +6,7 @@ from PIL import Image
 from pathlib import Path
 
 app = Flask(__name__)
-CORS(app, resources={r"/*": {"origins": ["https://retina-care-mocha.vercel.app"]}})
-
+CORS(app, origins=["https://retina-care-mocha.vercel.app"])
 app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024
 
 # Load trained RetinaCare model
