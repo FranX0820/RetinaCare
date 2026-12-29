@@ -1,3 +1,8 @@
+import os
+
+os.environ["TF_NUM_INTRAOP_THREADS"] = "1"
+os.environ["TF_NUM_INTEROP_THREADS"] = "1"
+os.environ["OMP_NUM_THREADS"] = "1"
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 import tensorflow as tf
