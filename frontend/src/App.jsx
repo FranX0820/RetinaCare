@@ -1,5 +1,6 @@
 const API_URL = (import.meta.env.VITE_API_URL || "http://127.0.0.1:5000").replace(/\/+$/, "");
 import { useEffect, useRef, useState } from 'react'
+import { supabase } from './supabaseClient'
 import './App.css'
 
 function App() {
@@ -11,12 +12,123 @@ function App() {
   const [error, setError] = useState('')
   const wakeTimerRef = useRef(null)
 
+  // Auth & History state
+  const [session, setSession] = useState(null)
+  const [email, setEmail] = useState('')
+  const [otp, setOtp] = useState('')
+  const [otpSent, setOtpSent] = useState(false)
+  const [authLoading, setAuthLoading] = useState(false)
+  const [authMessage, setAuthMessage] = useState('')
+  const [authError, setAuthError] = useState('')
+  const [scans, setScans] = useState([])
+  const [scansLoading, setScansLoading] = useState(false)
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setSession(session)
+    })
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSession(session)
+    })
+
+    return () => subscription.unsubscribe()
+  }, [])
+
+  useEffect(() => {
+    if (session?.user) {
+      fetchScans()
+    } else {
+      setScans([])
+    }
+  }, [session])
+
   useEffect(() => {
     return () => {
       if (wakeTimerRef.current) clearTimeout(wakeTimerRef.current)
       if (preview) URL.revokeObjectURL(preview)
     }
   }, [preview])
+
+  const fetchScans = async () => {
+    setScansLoading(true)
+    const { data, error: fetchError } = await supabase
+      .from('scans')
+      .select('*')
+      .order('created_at', { ascending: false })
+
+    if (!fetchError && data) {
+      setScans(data)
+    }
+    setScansLoading(false)
+  }
+
+  const handleSendOtp = async (e) => {
+    e.preventDefault()
+    if (!email.trim()) {
+      setAuthError('Please enter your email address.')
+      return
+    }
+    setAuthLoading(true)
+    setAuthError('')
+    setAuthMessage('')
+
+    const { error: otpError } = await supabase.auth.signInWithOtp({
+      email: email.trim(),
+      options: { shouldCreateUser: true }
+    })
+
+    if (otpError) {
+      setAuthError(otpError.message)
+    } else {
+      setOtpSent(true)
+      setAuthMessage('Check your email for the 6-digit verification code.')
+    }
+    setAuthLoading(false)
+  }
+
+  const handleVerifyOtp = async (e) => {
+    e.preventDefault()
+    if (!otp.trim()) {
+      setAuthError('Please enter the verification code.')
+      return
+    }
+    setAuthLoading(true)
+    setAuthError('')
+    setAuthMessage('')
+
+    const { error: verifyError } = await supabase.auth.verifyOtp({
+      email: email.trim(),
+      token: otp.trim(),
+      type: 'email'
+    })
+
+    if (verifyError) {
+      setAuthError(verifyError.message)
+    } else {
+      setOtpSent(false)
+      setOtp('')
+      setEmail('')
+      setAuthMessage('')
+    }
+    setAuthLoading(false)
+  }
+
+  const handleSignOut = async () => {
+    await supabase.auth.signOut()
+    setScans([])
+  }
+
+  const handleDeleteScan = async (scanId) => {
+    const { error: delError } = await supabase
+      .from('scans')
+      .delete()
+      .eq('id', scanId)
+
+    if (!delError) {
+      setScans((prev) => prev.filter((item) => item.id !== scanId))
+    }
+  }
 
   const analyzeImage = async () => {
     if (!selectedImage) {
@@ -50,8 +162,6 @@ function App() {
         data = null
       }
 
-      console.log("AI Response:", data || rawText)
-
       if (!response.ok) {
         throw new Error(data?.error || `Analysis failed (${response.status}).`)
       }
@@ -61,6 +171,23 @@ function App() {
       }
 
       setResult(data)
+
+      // Auto-save to Supabase if signed in
+      if (session?.user) {
+        const { error: insertError } = await supabase.from('scans').insert({
+          user_id: session.user.id,
+          image_name: selectedImage.name,
+          prediction: data.prediction,
+          confidence: data.confidence,
+          probabilities: data.probabilities
+        })
+
+        if (!insertError) {
+          fetchScans()
+        } else {
+          console.error('Failed to save scan:', insertError.message)
+        }
+      }
     } catch (err) {
       setError(err.message || 'Could not connect to the server.')
     } finally {
@@ -82,6 +209,7 @@ function App() {
           <a href="#home">Home</a>
           <a href="#about">About</a>
           <a href="#upload">Analyze</a>
+          <a href="#account">{session ? 'My Scans' : 'Account'}</a>
         </div>
 
         <a href="#upload" className="nav-button">
@@ -152,7 +280,10 @@ function App() {
 
         <section className="upload-section" id="upload">
           <h2>Analyze a retinal image</h2>
-          <p>Upload a retinal fundus image to explore the model's prediction.</p>
+          <p>
+            Upload a retinal fundus image to explore the model's prediction.
+            {!session && ' Sign in below to save your results automatically.'}
+          </p>
 
           <div className="upload-box">
             <input
@@ -160,11 +291,9 @@ function App() {
               accept="image/png,image/jpeg,image/webp"
               onChange={(e) => {
                 const file = e.target.files[0]
-
                 if (!file) return
 
                 const allowedTypes = ['image/jpeg', 'image/png', 'image/webp']
-
                 if (!allowedTypes.includes(file.type)) {
                   setError('Please upload a JPG, PNG, or WEBP image.')
                   e.target.value = ''
@@ -211,6 +340,7 @@ function App() {
               <h3>Analysis Result</h3>
               <h2>{result.prediction}</h2>
               <p>Model confidence: {result.confidence}%</p>
+              {session && <p style={{ fontSize: '0.85rem', opacity: 0.8 }}>Saved to your account history.</p>}
               <div className="probability-section">
                 <h4>Class-wise probabilities</h4>
 
@@ -234,6 +364,111 @@ function App() {
               <p className="result-disclaimer">
                 {result.disclaimer}
               </p>
+            </div>
+          )}
+        </section>
+
+        <section className="upload-section" id="account">
+          {!session ? (
+            <div className="upload-box" style={{ maxWidth: '460px', margin: '0 auto' }}>
+              <h2>Sign in with Email OTP</h2>
+              <p>Verify your email to save and view your past scan results.</p>
+
+              {!otpSent ? (
+                <form onSubmit={handleSendOtp} style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '16px' }}>
+                  <input
+                    type="email"
+                    placeholder="you@example.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                    style={{ padding: '12px', borderRadius: '8px', border: '1px solid #444', width: '100%' }}
+                  />
+                  <button type="submit" className="analyze-button" disabled={authLoading}>
+                    {authLoading ? 'Sending...' : 'Send OTP Code →'}
+                  </button>
+                </form>
+              ) : (
+                <form onSubmit={handleVerifyOtp} style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '16px' }}>
+                  <input
+                    type="text"
+                    placeholder="Enter 6-digit OTP"
+                    value={otp}
+                    onChange={(e) => setOtp(e.target.value)}
+                    required
+                    style={{ padding: '12px', borderRadius: '8px', border: '1px solid #444', width: '100%' }}
+                  />
+                  <button type="submit" className="analyze-button" disabled={authLoading}>
+                    {authLoading ? 'Verifying...' : 'Verify & Sign In'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setOtpSent(false); setOtp(''); setAuthMessage(''); setAuthError('') }}
+                    style={{ background: 'transparent', border: 'none', color: '#888', cursor: 'pointer', textDecoration: 'underline' }}
+                  >
+                    Use a different email
+                  </button>
+                </form>
+              )}
+
+              {authMessage && <p style={{ color: '#4ade80', marginTop: '12px' }}>{authMessage}</p>}
+              {authError && <p className="error-message" style={{ marginTop: '12px' }}>{authError}</p>}
+            </div>
+          ) : (
+            <div className="result-box" style={{ maxWidth: '720px', margin: '0 auto' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+                <div>
+                  <h2 style={{ marginBottom: '4px' }}>My Scan History</h2>
+                  <p style={{ fontSize: '0.9rem', opacity: 0.8 }}>Signed in as {session.user.email}</p>
+                </div>
+                <button className="nav-button" onClick={handleSignOut} style={{ cursor: 'pointer' }}>
+                  Sign Out
+                </button>
+              </div>
+
+              {scansLoading ? (
+                <p style={{ marginTop: '20px' }}>Loading your scans...</p>
+              ) : scans.length === 0 ? (
+                <p style={{ marginTop: '20px', opacity: 0.8 }}>No saved scans yet. Upload and analyze an image above to save your first result.</p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '20px', textAlign: 'left' }}>
+                  {scans.map((scan) => (
+                    <div
+                      key={scan.id}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '14px 16px',
+                        borderRadius: '10px',
+                        border: '1px solid rgba(255,255,255,0.15)',
+                        flexWrap: 'wrap',
+                        gap: '10px'
+                      }}
+                    >
+                      <div>
+                        <strong>{scan.prediction}</strong> ({scan.confidence}%)
+                        <div style={{ fontSize: '0.85rem', opacity: 0.75 }}>
+                          {scan.image_name || 'Retinal image'} • {new Date(scan.created_at).toLocaleString()}
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => handleDeleteScan(scan.id)}
+                        style={{
+                          background: 'transparent',
+                          border: '1px solid #ef4444',
+                          color: '#ef4444',
+                          padding: '6px 12px',
+                          borderRadius: '6px',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </section>
