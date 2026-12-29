@@ -1,15 +1,17 @@
 import os
-
-os.environ["TF_NUM_INTRAOP_THREADS"] = "1"
-os.environ["TF_NUM_INTEROP_THREADS"] = "1"
-os.environ["OMP_NUM_THREADS"] = "1"
-from flask import Flask, request, jsonify
-from flask_cors import CORS
-import tensorflow as tf
+import time
+from pathlib import Path
 import numpy as np
 from PIL import Image
-from pathlib import Path
-import time
+from flask import Flask, request, jsonify
+from flask_cors import CORS
+
+try:
+    from ai_edge_litert.interpreter import Interpreter
+except ImportError:
+    import tensorflow as tf
+
+    Interpreter = tf.lite.Interpreter
 
 print("[BOOT] Starting app.py import", flush=True)
 boot_t0 = time.time()
@@ -18,15 +20,16 @@ app = Flask(__name__)
 CORS(app, origins=["https://retina-care-mocha.vercel.app", "http://localhost:5173"])
 app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024
 
-# Load trained RetinaCare model
 BASE_DIR = Path(__file__).resolve().parent
-MODEL_PATH = BASE_DIR / "model" / "retinacare_final.keras"
+MODEL_PATH = BASE_DIR / "model" / "retinacare.tflite"
 
-print(f"[BOOT] Loading model from {MODEL_PATH}", flush=True)
-model = tf.keras.models.load_model(MODEL_PATH)
+print(f"[BOOT] Loading TFLite model from {MODEL_PATH}", flush=True)
+interpreter = Interpreter(model_path=str(MODEL_PATH), num_threads=1)
+interpreter.allocate_tensors()
+input_details = interpreter.get_input_details()
+output_details = interpreter.get_output_details()
 print(f"[BOOT] Model loaded in {time.time() - boot_t0:.2f}s", flush=True)
 
-# DR severity classes
 classes = ["No DR", "Mild DR", "Moderate DR", "Severe DR", "Proliferative DR"]
 
 
@@ -42,21 +45,15 @@ def predict():
     print("[PREDICT] request received", flush=True)
 
     if "image" not in request.files:
-        print("[PREDICT] missing image field", flush=True)
         return jsonify({"error": "No image uploaded"}), 400
 
     file = request.files["image"]
-
     if file.filename == "":
-        print("[PREDICT] empty filename", flush=True)
         return jsonify({"error": "No file selected"}), 400
 
     try:
-        # Read and process image
         image = Image.open(file.stream)
-
         if image.format not in ["JPEG", "PNG", "WEBP"]:
-            print(f"[PREDICT] unsupported format: {image.format}", flush=True)
             return (
                 jsonify({"error": "Only JPG, PNG, and WEBP images are allowed."}),
                 400,
@@ -65,19 +62,16 @@ def predict():
         image = image.convert("RGB")
         image = image.resize((224, 224))
 
-        image_array = np.array(image, dtype=np.float32)
-        image_array = image_array / 255.0
-        # Add batch dimension
+        image_array = np.array(image, dtype=np.float32) / 255.0
         image_array = np.expand_dims(image_array, axis=0)
         print(
             f"[PREDICT] preprocessed in {time.time() - t0:.2f}s, shape={image_array.shape}",
             flush=True,
         )
 
-        # Predict
-        print("[PREDICT] starting model.predict", flush=True)
-        predictions = model.predict(image_array, verbose=0)[0]
-        print(f"[PREDICT] inference finished in {time.time() - t0:.2f}s", flush=True)
+        interpreter.set_tensor(input_details[0]["index"], image_array)
+        interpreter.invoke()
+        predictions = interpreter.get_tensor(output_details[0]["index"])[0]
         print(f"[PREDICT] inference finished in {time.time() - t0:.2f}s", flush=True)
 
         predicted_index = int(np.argmax(predictions))
