@@ -4,6 +4,10 @@ import tensorflow as tf
 import numpy as np
 from PIL import Image
 from pathlib import Path
+import time
+
+print("[BOOT] Starting app.py import", flush=True)
+boot_t0 = time.time()
 
 app = Flask(__name__)
 CORS(app, origins=["https://retina-care-mocha.vercel.app", "http://localhost:5173"])
@@ -13,7 +17,9 @@ app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024
 BASE_DIR = Path(__file__).resolve().parent
 MODEL_PATH = BASE_DIR / "model" / "retinacare_final.keras"
 
+print(f"[BOOT] Loading model from {MODEL_PATH}", flush=True)
 model = tf.keras.models.load_model(MODEL_PATH)
+print(f"[BOOT] Model loaded in {time.time() - boot_t0:.2f}s", flush=True)
 
 # DR severity classes
 classes = ["No DR", "Mild DR", "Moderate DR", "Severe DR", "Proliferative DR"]
@@ -21,18 +27,23 @@ classes = ["No DR", "Mild DR", "Moderate DR", "Severe DR", "Proliferative DR"]
 
 @app.route("/", methods=["GET"])
 def home():
+    print("[HEALTH] GET / called", flush=True)
     return jsonify({"message": "RetinaCare API is running!"})
 
 
 @app.route("/predict", methods=["POST"])
 def predict():
+    t0 = time.time()
+    print("[PREDICT] request received", flush=True)
 
     if "image" not in request.files:
+        print("[PREDICT] missing image field", flush=True)
         return jsonify({"error": "No image uploaded"}), 400
 
     file = request.files["image"]
 
     if file.filename == "":
+        print("[PREDICT] empty filename", flush=True)
         return jsonify({"error": "No file selected"}), 400
 
     try:
@@ -40,6 +51,7 @@ def predict():
         image = Image.open(file.stream)
 
         if image.format not in ["JPEG", "PNG", "WEBP"]:
+            print(f"[PREDICT] unsupported format: {image.format}", flush=True)
             return (
                 jsonify({"error": "Only JPG, PNG, and WEBP images are allowed."}),
                 400,
@@ -52,9 +64,14 @@ def predict():
         image_array = image_array / 255.0
         # Add batch dimension
         image_array = np.expand_dims(image_array, axis=0)
+        print(
+            f"[PREDICT] preprocessed in {time.time() - t0:.2f}s, shape={image_array.shape}",
+            flush=True,
+        )
 
         # Predict
         predictions = model(image_array, training=False).numpy()[0]
+        print(f"[PREDICT] inference finished in {time.time() - t0:.2f}s", flush=True)
 
         predicted_index = int(np.argmax(predictions))
 
@@ -71,6 +88,7 @@ def predict():
         )
 
     except Exception as e:
+        print(f"[PREDICT] error after {time.time() - t0:.2f}s: {e}", flush=True)
         return jsonify({"error": f"Could not process image: {str(e)}"}), 400
 
 
