@@ -14,9 +14,9 @@ function App() {
 
   // Auth & History state
   const [session, setSession] = useState(null)
+  const [authMode, setAuthMode] = useState('signin') // 'signin' | 'signup'
   const [email, setEmail] = useState('')
-  const [otp, setOtp] = useState('')
-  const [otpSent, setOtpSent] = useState(false)
+  const [password, setPassword] = useState('')
   const [authLoading, setAuthLoading] = useState(false)
   const [authMessage, setAuthMessage] = useState('')
   const [authError, setAuthError] = useState('')
@@ -63,54 +63,58 @@ function App() {
     setScansLoading(false)
   }
 
-  const handleSendOtp = async (e) => {
+  const handleAuthSubmit = async (e) => {
     e.preventDefault()
-    if (!email.trim()) {
-      setAuthError('Please enter your email address.')
+    if (!email.trim() || !password) {
+      setAuthError('Please enter both your email and password.')
       return
     }
+    if (authMode === 'signup' && password.length < 6) {
+      setAuthError('Password must be at least 6 characters long.')
+      return
+    }
+
     setAuthLoading(true)
     setAuthError('')
     setAuthMessage('')
 
-    const { error: otpError } = await supabase.auth.signInWithOtp({
-      email: email.trim(),
-      options: { shouldCreateUser: true }
-    })
+    if (authMode === 'signup') {
+      const { data, error: signUpError } = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+        options: {
+          emailRedirectTo: window.location.origin
+        }
+      })
 
-    if (otpError) {
-      setAuthError(otpError.message)
+      if (signUpError) {
+        setAuthError(signUpError.message)
+      } else if (data?.session) {
+        setEmail('')
+        setPassword('')
+        setAuthMessage('')
+      } else {
+        setAuthMessage(
+          'Account created! Check your email and click the confirmation link on any device, then sign in here with your email and password.'
+        )
+        setAuthMode('signin')
+        setPassword('')
+      }
     } else {
-      setOtpSent(true)
-      setAuthMessage('Check your email for the 6-digit verification code.')
-    }
-    setAuthLoading(false)
-  }
+      const { error: signInError } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password
+      })
 
-  const handleVerifyOtp = async (e) => {
-    e.preventDefault()
-    if (!otp.trim()) {
-      setAuthError('Please enter the verification code.')
-      return
+      if (signInError) {
+        setAuthError(signInError.message)
+      } else {
+        setEmail('')
+        setPassword('')
+        setAuthMessage('')
+      }
     }
-    setAuthLoading(true)
-    setAuthError('')
-    setAuthMessage('')
 
-    const { error: verifyError } = await supabase.auth.verifyOtp({
-      email: email.trim(),
-      token: otp.trim(),
-      type: 'email'
-    })
-
-    if (verifyError) {
-      setAuthError(verifyError.message)
-    } else {
-      setOtpSent(false)
-      setOtp('')
-      setEmail('')
-      setAuthMessage('')
-    }
     setAuthLoading(false)
   }
 
@@ -371,47 +375,61 @@ function App() {
         <section className="upload-section" id="account">
           {!session ? (
             <div className="upload-box" style={{ maxWidth: '460px', margin: '0 auto' }}>
-              <h2>Sign in with Email OTP</h2>
-              <p>Verify your email to save and view your past scan results.</p>
+              <h2>{authMode === 'signup' ? 'Create Account' : 'Sign In'}</h2>
+              <p>
+                {authMode === 'signup'
+                  ? 'Verify your email on any device, then sign in anywhere to view your saved scans.'
+                  : 'Sign in with your email and password to access your saved scan history.'}
+              </p>
 
-              {!otpSent ? (
-                <form onSubmit={handleSendOtp} style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '16px' }}>
-                  <input
-                    type="email"
-                    placeholder="you@example.com"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    required
-                    style={{ padding: '12px', borderRadius: '8px', border: '1px solid #444', width: '100%' }}
-                  />
-                  <button type="submit" className="analyze-button" disabled={authLoading}>
-                    {authLoading ? 'Sending...' : 'Send OTP Code →'}
-                  </button>
-                </form>
-              ) : (
-                <form onSubmit={handleVerifyOtp} style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '16px' }}>
-                  <input
-                    type="text"
-                    placeholder="Enter 6-digit OTP"
-                    value={otp}
-                    onChange={(e) => setOtp(e.target.value)}
-                    required
-                    style={{ padding: '12px', borderRadius: '8px', border: '1px solid #444', width: '100%' }}
-                  />
-                  <button type="submit" className="analyze-button" disabled={authLoading}>
-                    {authLoading ? 'Verifying...' : 'Verify & Sign In'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setOtpSent(false); setOtp(''); setAuthMessage(''); setAuthError('') }}
-                    style={{ background: 'transparent', border: 'none', color: '#888', cursor: 'pointer', textDecoration: 'underline' }}
-                  >
-                    Use a different email
-                  </button>
-                </form>
-              )}
+              <form onSubmit={handleAuthSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '16px' }}>
+                <input
+                  type="email"
+                  placeholder="you@example.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                  style={{ padding: '12px', borderRadius: '8px', border: '1px solid #444', width: '100%' }}
+                />
+                <input
+                  type="password"
+                  placeholder="Password (min. 6 characters)"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                  style={{ padding: '12px', borderRadius: '8px', border: '1px solid #444', width: '100%' }}
+                />
+                <button type="submit" className="analyze-button" disabled={authLoading}>
+                  {authLoading
+                    ? 'Please wait...'
+                    : authMode === 'signup'
+                      ? 'Create Account →'
+                      : 'Sign In →'}
+                </button>
+              </form>
 
-              {authMessage && <p style={{ color: '#4ade80', marginTop: '12px' }}>{authMessage}</p>}
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode(authMode === 'signup' ? 'signin' : 'signup')
+                  setAuthError('')
+                  setAuthMessage('')
+                }}
+                style={{
+                  marginTop: '12px',
+                  background: 'transparent',
+                  border: 'none',
+                  color: '#0284c7',
+                  cursor: 'pointer',
+                  textDecoration: 'underline'
+                }}
+              >
+                {authMode === 'signup'
+                  ? 'Already have an account? Sign in'
+                  : "Don't have an account? Create one"}
+              </button>
+
+              {authMessage && <p style={{ color: '#16a34a', marginTop: '12px' }}>{authMessage}</p>}
               {authError && <p className="error-message" style={{ marginTop: '12px' }}>{authError}</p>}
             </div>
           ) : (
