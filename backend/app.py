@@ -70,7 +70,9 @@ def predict():
         )
 
         # Predict
-        predictions = model(image_array, training=False).numpy()[0]
+        print("[PREDICT] starting model.predict", flush=True)
+        predictions = model.predict(image_array, verbose=0)[0]
+        print(f"[PREDICT] inference finished in {time.time() - t0:.2f}s", flush=True)
         print(f"[PREDICT] inference finished in {time.time() - t0:.2f}s", flush=True)
 
         predicted_index = int(np.argmax(predictions))
