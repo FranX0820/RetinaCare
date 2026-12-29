@@ -1,5 +1,5 @@
-const API_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:5000";
-import { useState } from 'react'
+const API_URL = (import.meta.env.VITE_API_URL || "http://127.0.0.1:5000").replace(/\/+$/, "");
+import { useEffect, useRef, useState } from 'react'
 import './App.css'
 
 function App() {
@@ -7,7 +7,17 @@ function App() {
   const [preview, setPreview] = useState(null)
   const [result, setResult] = useState(null)
   const [loading, setLoading] = useState(false)
+  const [statusText, setStatusText] = useState('Analyze Image →')
   const [error, setError] = useState('')
+  const wakeTimerRef = useRef(null)
+
+  useEffect(() => {
+    return () => {
+      if (wakeTimerRef.current) clearTimeout(wakeTimerRef.current)
+      if (preview) URL.revokeObjectURL(preview)
+    }
+  }, [preview])
+
   const analyzeImage = async () => {
     if (!selectedImage) {
       setError('Please select an image first.')
@@ -15,8 +25,13 @@ function App() {
     }
 
     setLoading(true)
+    setStatusText('Analyzing...')
     setError('')
     setResult(null)
+
+    wakeTimerRef.current = setTimeout(() => {
+      setStatusText('Waking up server (free tier)...')
+    }, 8000)
 
     const formData = new FormData()
     formData.append('image', selectedImage)
@@ -27,20 +42,37 @@ function App() {
         body: formData
       })
 
-      const data = await response.json()
-      console.log("AI Response:", data)
+      const rawText = await response.text()
+      let data = null
+      try {
+        data = rawText ? JSON.parse(rawText) : null
+      } catch {
+        data = null
+      }
+
+      console.log("AI Response:", data || rawText)
 
       if (!response.ok) {
-        throw new Error(data.error || 'Analysis failed.')
+        throw new Error(data?.error || `Analysis failed (${response.status}).`)
+      }
+
+      if (!data) {
+        throw new Error('Empty response received from server.')
       }
 
       setResult(data)
     } catch (err) {
       setError(err.message || 'Could not connect to the server.')
     } finally {
+      if (wakeTimerRef.current) {
+        clearTimeout(wakeTimerRef.current)
+        wakeTimerRef.current = null
+      }
       setLoading(false)
+      setStatusText('Analyze Image →')
     }
   }
+
   return (
     <div className="app">
       <nav className="navbar">
@@ -118,7 +150,6 @@ function App() {
           </div>
         </section>
 
-
         <section className="upload-section" id="upload">
           <h2>Analyze a retinal image</h2>
           <p>Upload a retinal fundus image to explore the model's prediction.</p>
@@ -167,7 +198,7 @@ function App() {
               onClick={analyzeImage}
               disabled={loading || !selectedImage}
             >
-              {loading ? 'Analyzing...' : 'Analyze Image →'}
+              {loading ? statusText : 'Analyze Image →'}
             </button>
           </div>
 
@@ -206,7 +237,6 @@ function App() {
             </div>
           )}
         </section>
-
       </main>
 
       <footer>
